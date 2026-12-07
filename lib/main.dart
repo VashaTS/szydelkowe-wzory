@@ -12,6 +12,46 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 const double kCanvas = 1500;
+const Offset kCanvasCenter = Offset(kCanvas / 2, kCanvas / 2);
+
+/// Symbols allowed on the exact centre in circular mode.
+/// The magic ring is the usual start of a circular motif.
+const Set<String> kCenterStitches = {'magic-ring'};
+
+bool canPlaceAtCircleCenter(String? stitchId) =>
+    stitchId != null && kCenterStitches.contains(stitchId);
+
+/// Snap a point to the rectangular grid or to circular rounds.
+///
+/// In circular mode with [allowCenter], a point closer to the origin than
+/// to the first round snaps to the exact canvas centre. Other stitches
+/// still snap to at least the first round, as before.
+Offset snapChartPoint({
+  required Offset p,
+  required bool circle,
+  required bool snap,
+  required double gridSize,
+  required double roundStepPx,
+  bool allowCenter = false,
+}) {
+  if (circle) {
+    const c = kCanvasCenter;
+    final d = p - c;
+    final r = d.distance;
+    if (!snap) return p;
+    var ring = (r / roundStepPx).round();
+    if (ring == 0 && !allowCenter) ring = 1;
+    final rr = ring * roundStepPx;
+    if (rr == 0) return c;
+    // No incoming direction (exact centre): default to 12 o'clock.
+    if (r < 1e-9) return c + Offset(0, -rr);
+    return c + d / r * rr;
+  }
+  if (!snap) return p;
+  double s(double v) => (v / gridSize).round() * gridSize;
+  return Offset(s(p.dx), s(p.dy));
+}
+
 const fileChannel = MethodChannel('szydelko/files');
 const kColors = <int>[
   0xFF000000,
@@ -211,25 +251,20 @@ class _EditorState extends State<Editor> {
   }
 
   Offset snapPt(Offset p, [Item? it]) {
-    if (circle) {
-      const c = Offset(kCanvas / 2, kCanvas / 2);
-      final d = p - c;
-      final r = d.distance;
-      if (snap && r > 1) {
-        final g = effRoundStep(it);
-        final rr = math.max(1, (r / g).round()) * g;
-        return c + d / r * rr;
-      }
-      return p;
-    }
-    if (!snap) return p;
-    double s(double v) => (v / gridSize).round() * gridSize;
-    return Offset(s(p.dx), s(p.dy));
+    final stitchId = it?.stitch ?? selectedStitch?.id;
+    return snapChartPoint(
+      p: p,
+      circle: circle,
+      snap: snap,
+      gridSize: gridSize,
+      roundStepPx: effRoundStep(it),
+      allowCenter: canPlaceAtCircleCenter(stitchId),
+    );
   }
 
   double autoRot(Offset p) {
     if (!circle) return 0;
-    final d = p - const Offset(kCanvas / 2, kCanvas / 2);
+    final d = p - kCanvasCenter;
     if (d.distance < 1) return 0;
     // symbol top points away from center
     final a = math.atan2(d.dy, d.dx) * 180 / math.pi + 90;
@@ -310,7 +345,7 @@ class _EditorState extends State<Editor> {
   /// Direction: clockwise (on screen), starting at the original.
   Future<void> duplicateCircle() async {
     final o = items[sel!];
-    const c = Offset(kCanvas / 2, kCanvas / 2);
+    const c = kCanvasCenter;
     final d = Offset(o.x, o.y) - c;
     if (d.distance < 1) {
       toast('Symbol leży w środku koła – przesuń go na okrążek');
